@@ -1,0 +1,2 @@
+-keep class com.safi.autodialer.** { *; }
+-keepattributes *Annotation*,Signature
