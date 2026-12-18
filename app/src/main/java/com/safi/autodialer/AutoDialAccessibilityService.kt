@@ -43,14 +43,23 @@ data class RunnerStatus(
 class AutoDialAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var queueManager: NumberQueueManager
+    private var queueManager: NumberQueueManager? = null
 
     private var numberQueue: List<String> = emptyList()
     private var activeConfig: DialConfig = DialConfig()
     private var flowStep: FlowStep = FlowStep.ENTERING_NUMBER
     private var otpWaitChecks: Int = 0
 
-    private val cycleRunnable = Runnable { executeStep() }
+    private val cycleRunnable = Runnable {
+        try {
+            executeStep()
+        } catch (e: Exception) {
+            _status.value = _status.value.copy(
+                state = RunnerState.PAUSED_MANUAL,
+                lastLog = "Safe pause: ${e.message ?: "error"}"
+            )
+        }
+    }
 
     private val fallbackProceedLabels = listOf(
         "send code",
@@ -63,6 +72,8 @@ class AutoDialAccessibilityService : AccessibilityService() {
     )
 
     companion object {
+        private const val MAX_DEPTH = 25
+
         var instance: AutoDialAccessibilityService? = null
             private set
 
@@ -78,12 +89,12 @@ class AutoDialAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        handler.removeCallbacks(cycleRunnable)
+        handler.removeCallbacksAndMessages(null)
         instance = null
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Loop handler-based hai taake unnecessary event spam na ho
+        // Handler-based loop avoids event spam and ANR hangs
     }
 
     override fun onInterrupt() {
@@ -92,13 +103,14 @@ class AutoDialAccessibilityService : AccessibilityService() {
 
     fun startQueue(numbers: List<String>, startIndex: Int, config: DialConfig) {
         if (numbers.isEmpty()) return
+        handler.removeCallbacksAndMessages(null)
         numberQueue = numbers
         activeConfig = config
         flowStep = FlowStep.ENTERING_NUMBER
         otpWaitChecks = 0
 
         val safeIndex = startIndex.coerceIn(0, numbers.size)
-        queueManager.saveSession(numbers, safeIndex)
+        queueManager?.saveSession(numbers, safeIndex)
 
         _status.value = RunnerStatus(
             state = RunnerState.RUNNING,
@@ -109,11 +121,11 @@ class AutoDialAccessibilityService : AccessibilityService() {
             skippedCount = 0,
             lastLog = "Started at #${safeIndex + 1}"
         )
-        scheduleNext(500L)
+        scheduleNext(600L)
     }
 
     fun pauseManual() {
-        handler.removeCallbacks(cycleRunnable)
+        handler.removeCallbacksAndMessages(null)
         _status.value = _status.value.copy(
             state = RunnerState.PAUSED_MANUAL,
             lastLog = "Paused manually"
@@ -130,14 +142,14 @@ class AutoDialAccessibilityService : AccessibilityService() {
             state = RunnerState.RUNNING,
             lastLog = "Resumed #${current.currentIndex + 1}"
         )
-        scheduleNext(600L)
+        scheduleNext(700L)
     }
 
     fun skipCurrent() {
-        handler.removeCallbacks(cycleRunnable)
+        handler.removeCallbacksAndMessages(null)
         val current = _status.value
         val nextIndex = current.currentIndex + 1
-        queueManager.saveIndex(nextIndex)
+        queueManager?.saveIndex(nextIndex)
         flowStep = FlowStep.ENTERING_NUMBER
         otpWaitChecks = 0
 
@@ -162,7 +174,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
     }
 
     fun stopQueue() {
-        handler.removeCallbacks(cycleRunnable)
+        handler.removeCallbacksAndMessages(null)
         flowStep = FlowStep.ENTERING_NUMBER
         otpWaitChecks = 0
         _status.value = RunnerStatus(state = RunnerState.IDLE, lastLog = "Stopped")
@@ -170,8 +182,9 @@ class AutoDialAccessibilityService : AccessibilityService() {
 
     private fun scheduleNext(baseDelayMs: Long) {
         handler.removeCallbacks(cycleRunnable)
+        val safeBase = baseDelayMs.coerceAtLeast(400L)
         val jitter = if (activeConfig.jitterMs > 0) Random.nextLong(0, activeConfig.jitterMs) else 0L
-        handler.postDelayed(cycleRunnable, baseDelayMs + jitter)
+        handler.postDelayed(cycleRunnable, safeBase + jitter)
     }
 
     private fun executeStep() {
@@ -183,35 +196,38 @@ class AutoDialAccessibilityService : AccessibilityService() {
             return
         }
 
-        val root = rootInActiveWindow
+        val root = try {
+            rootInActiveWindow
+        } catch (_: Exception) {
+            null
+        }
+
         if (root == null) {
             _status.value = current.copy(lastLog = "Waiting for screen...")
-            scheduleNext(1000L)
+            scheduleNext(1200L)
             return
         }
 
-        // Intelligent Auto-Pause & Auto-Resume on Captcha
         if (CaptchaDetector.hasCaptcha(root)) {
             if (current.state != RunnerState.PAUSED_CAPTCHA) {
                 if (activeConfig.vibrateOnCaptcha) vibrateAlert()
                 _status.value = current.copy(
                     state = RunnerState.PAUSED_CAPTCHA,
                     captchaCount = current.captchaCount + 1,
-                    lastLog = "CAPTCHA! Auto-paused (will auto-resume)"
+                    lastLog = "CAPTCHA! Auto-paused"
                 )
             }
-            scheduleNext(1500L)
+            scheduleNext(1600L)
             return
         } else if (current.state == RunnerState.PAUSED_CAPTCHA) {
             _status.value = current.copy(
                 state = RunnerState.RUNNING,
-                lastLog = "CAPTCHA cleared! Auto-resuming..."
+                lastLog = "CAPTCHA cleared! Resuming..."
             )
-            scheduleNext(700L)
+            scheduleNext(800L)
             return
         }
 
-        // Auto-Skip on Rate Limit / Invalid Number
         if (activeConfig.autoSkipRateLimit && CaptchaDetector.hasRateLimitOrError(root)) {
             skipCurrent()
             return
@@ -231,10 +247,10 @@ class AutoDialAccessibilityService : AccessibilityService() {
             return
         }
 
-        val inputNode = findPhoneInputNode(root, activeConfig.phoneInputHint)
+        val inputNode = findPhoneInputNode(root, activeConfig.phoneInputHint, 0)
         if (inputNode == null) {
             _status.value = current.copy(lastLog = "Phone box not found")
-            scheduleNext(1200L)
+            scheduleNext(1400L)
             return
         }
 
@@ -245,23 +261,29 @@ class AutoDialAccessibilityService : AccessibilityService() {
         inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
 
-        val stepWait = activeConfig.stepDelayMs +
+        val stepWait = activeConfig.stepDelayMs.coerceAtLeast(500L) +
             (if (activeConfig.jitterMs > 0) Random.nextLong(0, activeConfig.jitterMs) else 0L)
 
         handler.postDelayed({
-            val afterRoot = rootInActiveWindow ?: return@postDelayed
+            if (_status.value.state != RunnerState.RUNNING) return@postDelayed
+            val afterRoot = try {
+                rootInActiveWindow
+            } catch (_: Exception) {
+                null
+            } ?: return@postDelayed
+
             val buttonNode = findProceedButton(afterRoot, activeConfig.targetButtonText)
             if (buttonNode != null) {
                 buttonNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 flowStep = FlowStep.WAITING_FOR_OTP
                 otpWaitChecks = 0
                 _status.value = _status.value.copy(
-                    lastLog = "Proceeded: $number (waiting OTP screen)"
+                    lastLog = "Proceeded: $number (waiting OTP)"
                 )
-                scheduleNext(1200L)
+                scheduleNext(1300L)
             } else {
                 _status.value = _status.value.copy(lastLog = "Proceed button not found")
-                scheduleNext(1200L)
+                scheduleNext(1400L)
             }
         }, stepWait)
     }
@@ -270,27 +292,27 @@ class AutoDialAccessibilityService : AccessibilityService() {
         otpWaitChecks++
         if (CaptchaDetector.hasOtpScreen(root)) {
             val nextIndex = _status.value.currentIndex + 1
-            queueManager.saveIndex(nextIndex)
+            queueManager?.saveIndex(nextIndex)
             _status.value = _status.value.copy(
                 currentIndex = nextIndex,
                 sentCount = _status.value.sentCount + 1,
                 lastLog = "OTP opened! Going Back..."
             )
-            // Thoda wait taake OTP popup poora load ho jaye, phir Back press
             flowStep = FlowStep.RETURNING_BACK
-            scheduleNext(1000L)
+            scheduleNext(1100L)
         } else if (otpWaitChecks >= 8) {
-            // Agar 8 checks ke baad bhi OTP screen na aaye to agla number skip
             _status.value = _status.value.copy(lastLog = "OTP timeout, auto-skipping")
             skipCurrent()
         } else {
-            _status.value = _status.value.copy(lastLog = "Waiting OTP screen ($otpWaitChecks/8)")
-            scheduleNext(1000L)
+            _status.value = _status.value.copy(lastLog = "Waiting OTP ($otpWaitChecks/8)")
+            scheduleNext(1100L)
         }
     }
 
     private fun handleReturnBack(root: AccessibilityNodeInfo) {
-        if (findPhoneInputNode(root, activeConfig.phoneInputHint) != null && !CaptchaDetector.hasOtpScreen(root)) {
+        val backOnPhone = findPhoneInputNode(root, activeConfig.phoneInputHint, 0) != null &&
+            !CaptchaDetector.hasOtpScreen(root)
+        if (backOnPhone) {
             flowStep = FlowStep.ENTERING_NUMBER
             if (_status.value.currentIndex >= numberQueue.size) {
                 _status.value = _status.value.copy(
@@ -300,17 +322,21 @@ class AutoDialAccessibilityService : AccessibilityService() {
                 return
             }
             _status.value = _status.value.copy(
-                lastLog = "Back on phone screen! Next #${_status.value.currentIndex + 1}"
+                lastLog = "Back on phone! Next #${_status.value.currentIndex + 1}"
             )
             scheduleNext(activeConfig.betweenNumbersDelayMs)
         } else {
             performGlobalAction(GLOBAL_ACTION_BACK)
-            scheduleNext(1200L)
+            scheduleNext(1300L)
         }
     }
 
-    private fun findPhoneInputNode(node: AccessibilityNodeInfo?, hintFilter: String): AccessibilityNodeInfo? {
-        if (node == null) return null
+    private fun findPhoneInputNode(
+        node: AccessibilityNodeInfo?,
+        hintFilter: String,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (node == null || depth > MAX_DEPTH) return null
         if (node.isEditable) {
             if (hintFilter.isBlank()) return node
             val text = node.text?.toString()?.lowercase() ?: ""
@@ -324,24 +350,28 @@ class AutoDialAccessibilityService : AccessibilityService() {
             }
         }
         for (i in 0 until node.childCount) {
-            val found = findPhoneInputNode(node.getChild(i), hintFilter)
+            val found = findPhoneInputNode(node.getChild(i), hintFilter, depth + 1)
             if (found != null) return found
         }
         return null
     }
 
     private fun findProceedButton(root: AccessibilityNodeInfo?, preferredLabel: String): AccessibilityNodeInfo? {
-        val preferred = findClickableByLabel(root, preferredLabel)
+        val preferred = findClickableByLabel(root, preferredLabel, 0)
         if (preferred != null) return preferred
         for (label in fallbackProceedLabels) {
-            val found = findClickableByLabel(root, label)
+            val found = findClickableByLabel(root, label, 0)
             if (found != null) return found
         }
         return null
     }
 
-    private fun findClickableByLabel(node: AccessibilityNodeInfo?, label: String): AccessibilityNodeInfo? {
-        if (node == null || label.isBlank()) return null
+    private fun findClickableByLabel(
+        node: AccessibilityNodeInfo?,
+        label: String,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (node == null || label.isBlank() || depth > MAX_DEPTH) return null
         val target = label.lowercase().trim()
         val text = node.text?.toString()?.lowercase()?.trim() ?: ""
         val desc = node.contentDescription?.toString()?.lowercase()?.trim() ?: ""
@@ -350,25 +380,29 @@ class AutoDialAccessibilityService : AccessibilityService() {
             return node
         }
         for (i in 0 until node.childCount) {
-            val found = findClickableByLabel(node.getChild(i), label)
+            val found = findClickableByLabel(node.getChild(i), label, depth + 1)
             if (found != null) return found
         }
         return null
     }
 
     private fun vibrateAlert() {
-        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vm.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(450, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(450)
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(400)
+            }
+        } catch (_: Exception) {
+            // Ignore vibration failures on restricted devices
         }
     }
 }
