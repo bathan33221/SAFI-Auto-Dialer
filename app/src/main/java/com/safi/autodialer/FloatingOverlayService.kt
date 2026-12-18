@@ -9,6 +9,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -41,15 +42,32 @@ class FloatingOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         startForegroundNotification()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createOverlayView()
         observeStatus()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_NOT_STICKY
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         serviceScope.cancel()
-        overlayView?.let { windowManager.removeView(it) }
+        overlayView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+                // View already removed
+            }
+            overlayView = null
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -62,17 +80,23 @@ class FloatingOverlayService : Service() {
                 "SAFI Auto Dialer Overlay",
                 NotificationManager.IMPORTANCE_LOW
             )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
         val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("SAFI Auto Dialer Active")
             .setContentText("Floating controls are running")
             .setSmallIcon(android.R.drawable.ic_menu_call)
             .build()
-        startForeground(101, notification)
+        try {
+            startForeground(101, notification)
+        } catch (_: Exception) {
+            stopSelf()
+        }
     }
 
     private fun createOverlayView() {
+        if (overlayView != null) return
+
         val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -204,15 +228,23 @@ class FloatingOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     params.x = initialX + (event.rawX - touchX).toInt()
                     params.y = initialY + (event.rawY - touchY).toInt()
-                    windowManager.updateViewLayout(root, params)
+                    try {
+                        windowManager.updateViewLayout(root, params)
+                    } catch (_: Exception) {
+                        // Ignore layout update race
+                    }
                     true
                 }
                 else -> false
             }
         }
 
-        overlayView = root
-        windowManager.addView(overlayView, params)
+        try {
+            windowManager.addView(root, params)
+            overlayView = root
+        } catch (_: Exception) {
+            stopSelf()
+        }
     }
 
     private fun observeStatus() {
@@ -224,12 +256,12 @@ class FloatingOverlayService : Service() {
                 btnPauseResume.text = if (st.state == RunnerState.RUNNING) "Pause" else "Resume"
 
                 val indicatorColor = when {
-                    st.state == RunnerState.PAUSED_CAPTCHA -> Color.parseColor("#F59E0B") // Amber: Captcha
-                    st.state == RunnerState.PAUSED_MANUAL -> Color.parseColor("#94A3B8")  // Gray: Paused
-                    st.state == RunnerState.COMPLETED -> Color.parseColor("#22C55E")      // Green: Done
-                    st.state == RunnerState.IDLE -> Color.parseColor("#64748B")           // Slate: Idle
-                    st.lastLog.contains("OTP", ignoreCase = true) -> Color.parseColor("#A855F7") // Purple: OTP step
-                    else -> Color.parseColor("#38BDF8")                                   // Blue: Running
+                    st.state == RunnerState.PAUSED_CAPTCHA -> Color.parseColor("#F59E0B")
+                    st.state == RunnerState.PAUSED_MANUAL -> Color.parseColor("#94A3B8")
+                    st.state == RunnerState.COMPLETED -> Color.parseColor("#22C55E")
+                    st.state == RunnerState.IDLE -> Color.parseColor("#64748B")
+                    st.lastLog.contains("OTP", ignoreCase = true) -> Color.parseColor("#A855F7")
+                    else -> Color.parseColor("#38BDF8")
                 }
 
                 statusDotBg.setColor(indicatorColor)
