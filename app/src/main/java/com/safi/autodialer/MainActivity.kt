@@ -5,8 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -24,35 +23,13 @@ import androidx.compose.ui.unit.dp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
-            runOnUiThread {
-                showErrorScreen("CRASH LOG:\n\n${throwable.stackTraceToString()}")
-            }
-        }
-
-        try {
-            setContent {
-                MaterialTheme {
-                    Surface(modifier = Modifier.fillMaxSize()) {
-                        AutoDialerHomeScreen()
-                    }
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    AutoDialerHomeScreen()
                 }
             }
-        } catch (e: Exception) {
-            showErrorScreen("LAUNCH ERROR:\n\n${e.stackTraceToString()}")
         }
-    }
-
-    private fun showErrorScreen(message: String) {
-        val tv = TextView(this).apply {
-            text = message
-            setPadding(40, 80, 40, 40)
-            textSize = 12f
-            setTextIsSelectable(true)
-        }
-        val scroll = ScrollView(this).apply { addView(tv) }
-        setContentView(scroll)
     }
 }
 
@@ -77,8 +54,12 @@ fun AutoDialerHomeScreen() {
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            context.contentResolver.openInputStream(it)?.bufferedReader()?.use { reader ->
-                rawNumbers = reader.readText()
+            try {
+                context.contentResolver.openInputStream(it)?.bufferedReader()?.use { reader ->
+                    rawNumbers = reader.readText()
+                }
+            } catch (_: Exception) {
+                Toast.makeText(context, "Could not read file", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -225,15 +206,32 @@ fun AutoDialerHomeScreen() {
         }
 
         val startOverlayAndQueue = { startIdx: Int ->
-            val cfg = buildConfig()
-            val list = queueManager.parseNumbers(rawNumbers, cfg)
-            val overlayIntent = Intent(context, FloatingOverlayService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(overlayIntent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                Toast.makeText(context, "Pehle 2. Overlay permission ON karein", Toast.LENGTH_LONG).show()
             } else {
-                context.startService(overlayIntent)
+                val cfg = buildConfig()
+                val list = queueManager.parseNumbers(rawNumbers, cfg)
+                if (list.isEmpty()) {
+                    Toast.makeText(context, "Kam az kam 1 valid number daalein", Toast.LENGTH_SHORT).show()
+                } else {
+                    try {
+                        val overlayIntent = Intent(context, FloatingOverlayService::class.java)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            context.startForegroundService(overlayIntent)
+                        } else {
+                            context.startService(overlayIntent)
+                        }
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Overlay start nahi hua", Toast.LENGTH_SHORT).show()
+                    }
+                    AutoDialAccessibilityService.instance?.startQueue(list, startIdx, cfg)
+                        ?: Toast.makeText(
+                            context,
+                            "Pehle 1. Accessibility mein SAFI Auto Dialer ON karein",
+                            Toast.LENGTH_LONG
+                        ).show()
+                }
             }
-            AutoDialAccessibilityService.instance?.startQueue(list, startIdx, cfg)
         }
 
         Button(
