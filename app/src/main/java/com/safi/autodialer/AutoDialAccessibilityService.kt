@@ -1,7 +1,10 @@
 package com.safi.autodialer
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -40,6 +43,13 @@ data class RunnerStatus(
     val lastLog: String = "Ready"
 )
 
+private data class ButtonCandidate(
+    val node: AccessibilityNodeInfo,
+    val label: String,
+    val score: Int,
+    val bounds: Rect
+)
+
 class AutoDialAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -61,14 +71,65 @@ class AutoDialAccessibilityService : AccessibilityService() {
         }
     }
 
-    private val fallbackProceedLabels = listOf(
+    private val proceedKeywords = listOf(
         "send code",
-        "send",
-        "next",
-        "continue",
+        "send otp",
         "get code",
+        "request code",
+        "continue",
+        "next",
+        "proceed",
+        "verify",
         "submit",
-        "proceed"
+        "send",
+        "confirm",
+        "done",
+        "log in",
+        "login",
+        "sign up"
+    )
+
+    private val proceedViewIdHints = listOf(
+        "send_code",
+        "btn_send",
+        "btn_continue",
+        "continue_btn",
+        "btn_next",
+        "next_btn",
+        "submit",
+        "proceed",
+        "send_otp",
+        "get_code"
+    )
+
+    private val excludedKeywords = listOf(
+        "back",
+        "cancel",
+        "close",
+        "skip",
+        "resend",
+        "terms",
+        "privacy",
+        "policy",
+        "learn more",
+        "help",
+        "faq",
+        "use email",
+        "email",
+        "google",
+        "facebook",
+        "apple",
+        "twitter",
+        "instagram",
+        "kakao",
+        "line",
+        "country",
+        "region",
+        "clear",
+        "delete",
+        "backspace",
+        "don't have",
+        "already have"
     )
 
     companion object {
@@ -254,6 +315,9 @@ class AutoDialAccessibilityService : AccessibilityService() {
             return
         }
 
+        val inputRect = Rect()
+        inputNode.getBoundsInScreen(inputRect)
+
         val number = numberQueue[current.currentIndex]
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, number)
@@ -261,7 +325,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
         inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
 
-        val stepWait = activeConfig.stepDelayMs.coerceAtLeast(500L) +
+        val stepWait = activeConfig.stepDelayMs.coerceAtLeast(600L) +
             (if (activeConfig.jitterMs > 0) Random.nextLong(0, activeConfig.jitterMs) else 0L)
 
         handler.postDelayed({
@@ -272,15 +336,22 @@ class AutoDialAccessibilityService : AccessibilityService() {
                 null
             } ?: return@postDelayed
 
-            val buttonNode = findProceedButton(afterRoot, activeConfig.targetButtonText)
-            if (buttonNode != null) {
-                buttonNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                flowStep = FlowStep.WAITING_FOR_OTP
-                otpWaitChecks = 0
-                _status.value = _status.value.copy(
-                    lastLog = "Proceeded: $number (waiting OTP)"
-                )
-                scheduleNext(1300L)
+            val candidate = findBestProceedCandidate(afterRoot, activeConfig.targetButtonText, inputRect.bottom)
+            if (candidate != null) {
+                val clicked = smartClick(candidate)
+                if (clicked) {
+                    flowStep = FlowStep.WAITING_FOR_OTP
+                    otpWaitChecks = 0
+                    _status.value = _status.value.copy(
+                        lastLog = "Clicked '${candidate.label}' for $number"
+                    )
+                    scheduleNext(1400L)
+                } else {
+                    _status.value = _status.value.copy(
+                        lastLog = "Found '${candidate.label}' but click failed"
+                    )
+                    scheduleNext(1400L)
+                }
             } else {
                 _status.value = _status.value.copy(lastLog = "Proceed button not found")
                 scheduleNext(1400L)
@@ -331,13 +402,143 @@ class AutoDialAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun findBestProceedCandidate(
+        root: AccessibilityNodeInfo,
+        preferredLabel: String,
+        inputBottomY: Int
+    ): ButtonCandidate? {
+        val candidates = mutableListOf<ButtonCandidate>()
+        collectButtonCandidates(root, preferredLabel.lowercase().trim(), inputBottomY, candidates, 0)
+        return candidates.maxByOrNull { it.score }
+    }
+
+    private fun collectButtonCandidates(
+        node: AccessibilityNodeInfo?,
+        preferred: String,
+        inputBottomY: Int,
+        out: MutableList<ButtonCandidate>,
+        depth: Int
+    ) {
+        if (node == null || depth > MAX_DEPTH) return
+
+        val text = node.text?.toString()?.trim() ?: ""
+        val desc = node.contentDescription?.toString()?.trim() ?: ""
+        val viewId = node.viewIdResourceName?.lowercase() ?: ""
+        val combined = "$text $desc".lowercase().trim()
+
+        if (node.isVisibleToUser && node.isEnabled && !node.isEditable && combined.isNotEmpty()) {
+            val isExcluded = excludedKeywords.any { combined.contains(it) }
+            if (!isExcluded && combined.length <= 28) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                val validSize = rect.width() >= 40 && rect.height() >= 30
+
+                if (validSize) {
+                    var score = 0
+                    val displayLabel = if (text.isNotEmpty()) text else desc
+
+                    // 1. User's preferred button text
+                    if (preferred.isNotEmpty()) {
+                        if (combined == preferred) score += 100
+                        else if (combined.contains(preferred)) score += 75
+                    }
+
+                    // 2. Known OTP proceed keywords
+                    if (score == 0) {
+                        for ((idx, kw) in proceedKeywords.withIndex()) {
+                            if (combined == kw) {
+                                score += 90 - idx
+                                break
+                            } else if (combined.contains(kw)) {
+                                score += 60 - idx
+                                break
+                            }
+                        }
+                    }
+
+                    // 3. View ID hint bonus
+                    if (proceedViewIdHints.any { viewId.contains(it) }) {
+                        score += 35
+                    }
+
+                    // 4. Only proceed if it matched a real proceed signal
+                    if (score > 0) {
+                        // Prefer buttons below the phone input box
+                        if (inputBottomY > 0 && rect.top >= inputBottomY - 40) {
+                            score += 25
+                        }
+                        // Prefer actual Button class or clickable node / clickable parent
+                        val className = node.className?.toString()?.lowercase() ?: ""
+                        if (className.contains("button")) score += 20
+                        if (findClickableAncestor(node) != null) score += 15
+
+                        out.add(ButtonCandidate(node, displayLabel, score, rect))
+                    }
+                }
+            }
+        }
+
+        val count = try {
+            node.childCount
+        } catch (_: Exception) {
+            0
+        }
+        for (i in 0 until count) {
+            val child = try {
+                node.getChild(i)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            collectButtonCandidates(child, preferred, inputBottomY, out, depth + 1)
+        }
+    }
+
+    private fun findClickableAncestor(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        var current = node
+        var hops = 0
+        while (current != null && hops < 4) {
+            if (current.isClickable && current.isEnabled) return current
+            current = try {
+                current.parent
+            } catch (_: Exception) {
+                null
+            }
+            hops++
+        }
+        return null
+    }
+
+    private fun smartClick(candidate: ButtonCandidate): Boolean {
+        val clickable = findClickableAncestor(candidate.node)
+        if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+        // Fallback: real tap gesture on exact center of the button
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val cx = candidate.bounds.exactCenterX()
+            val cy = candidate.bounds.exactCenterY()
+            if (cx > 0f && cy > 0f) {
+                val path = Path().apply { moveTo(cx, cy) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
+                    .build()
+                return try {
+                    dispatchGesture(gesture, null, null)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        return false
+    }
+
     private fun findPhoneInputNode(
         node: AccessibilityNodeInfo?,
         hintFilter: String,
         depth: Int
     ): AccessibilityNodeInfo? {
         if (node == null || depth > MAX_DEPTH) return null
-        if (node.isEditable) {
+        if (node.isEditable && node.isVisibleToUser) {
             if (hintFilter.isBlank()) return node
             val text = node.text?.toString()?.lowercase() ?: ""
             val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -349,38 +550,18 @@ class AutoDialAccessibilityService : AccessibilityService() {
                 return node
             }
         }
-        for (i in 0 until node.childCount) {
-            val found = findPhoneInputNode(node.getChild(i), hintFilter, depth + 1)
-            if (found != null) return found
+        val count = try {
+            node.childCount
+        } catch (_: Exception) {
+            0
         }
-        return null
-    }
-
-    private fun findProceedButton(root: AccessibilityNodeInfo?, preferredLabel: String): AccessibilityNodeInfo? {
-        val preferred = findClickableByLabel(root, preferredLabel, 0)
-        if (preferred != null) return preferred
-        for (label in fallbackProceedLabels) {
-            val found = findClickableByLabel(root, label, 0)
-            if (found != null) return found
-        }
-        return null
-    }
-
-    private fun findClickableByLabel(
-        node: AccessibilityNodeInfo?,
-        label: String,
-        depth: Int
-    ): AccessibilityNodeInfo? {
-        if (node == null || label.isBlank() || depth > MAX_DEPTH) return null
-        val target = label.lowercase().trim()
-        val text = node.text?.toString()?.lowercase()?.trim() ?: ""
-        val desc = node.contentDescription?.toString()?.lowercase()?.trim() ?: ""
-
-        if ((text == target || text.contains(target) || desc.contains(target)) && node.isClickable) {
-            return node
-        }
-        for (i in 0 until node.childCount) {
-            val found = findClickableByLabel(node.getChild(i), label, depth + 1)
+        for (i in 0 until count) {
+            val child = try {
+                node.getChild(i)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val found = findPhoneInputNode(child, hintFilter, depth + 1)
             if (found != null) return found
         }
         return null
