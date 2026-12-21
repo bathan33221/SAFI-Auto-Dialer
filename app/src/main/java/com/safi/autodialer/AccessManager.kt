@@ -20,7 +20,7 @@ class AccessManager(private val context: Context) {
 
     companion object {
         // Paste your Google Apps Script Web App URL here
-        private const val SERVER_URL = "https://script.google.com/macros/s/AKfycbxBAiIVPNxqcA2i50zEUqB2I91C-p1qFEsJn6fLW9HAAOcp33_O8e5WF5nVZyOYp7yx/execc"
+        private const val SERVER_URL = "https://script.google.com/macros/s/AKfycbxBAiIVPNxqcA2i50zEUqB2I91C-p1qFEsJn6fLW9HAAOcp33_O8e5WF5nVZyOYp7yx/exec"
 
         private const val KEY_USERNAME = "access_username"
         private const val KEY_NAME = "access_name"
