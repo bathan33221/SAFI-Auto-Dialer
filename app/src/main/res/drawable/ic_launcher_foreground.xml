@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle Accent Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.5"
+        android:pathData="M54,20a34,34 0 1,0 0,68a34,34 0 1,0 0,-68z" />
+
+    <!-- Letter S -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M48,40C46,36.5 41.5,35.5 38,37C34.5,38.5 34.5,43.5 38,45.5L46,50C49.5,52 49.5,57.5 45.5,59.5C41.5,61.5 36.5,60 35,56.5" />
+
+    <!-- Letter B -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M58,36.5L58,60.5M58,36.5L66.5,36.5C71.5,36.5 73.5,40 73.5,43C73.5,46 71.5,48.5 66.5,48.5L58,48.5M58,48.5L67.5,48.5C72.5,48.5 75,51.5 75,54.5C75,58 72.5,60.5 67.5,60.5L58,60.5" />
+
+    <!-- Bottom Accent Bar -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M40,68L68,68C69.1,68 70,68.9 70,70C70,71.1 69.1,72 68,72L40,72C38.9,72 38,71.1 38,70C38,68.9 38.9,68 40,68Z" />
+</vector>
