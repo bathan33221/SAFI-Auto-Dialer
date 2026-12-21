@@ -43,13 +43,13 @@ fun AccessGateScreen() {
     var name by remember { mutableStateOf(accessManager.getSavedName()) }
     var username by remember { mutableStateOf(accessManager.getSavedUsername()) }
     var accessState by remember { mutableStateOf("checking") } // checking, input, pending, rejected, approved
-    var statusMessage by remember { mutableStateOf("Access verify ho raha hai...") }
+    var statusMessage by remember { mutableStateOf("Verifying access...") }
     var isLoading by remember { mutableStateOf(false) }
 
     fun verify(u: String, n: String) {
         if (u.isBlank()) {
             accessState = "input"
-            statusMessage = "Apna username daalein."
+            statusMessage = "Please enter your username."
             return
         }
         isLoading = true
@@ -73,7 +73,7 @@ fun AccessGateScreen() {
             verify(savedU, accessManager.getSavedName())
         } else {
             accessState = "input"
-            statusMessage = "App access karne ke liye apna Name aur Username enter karein."
+            statusMessage = "Enter your full name and username to request access."
         }
     }
 
@@ -89,7 +89,7 @@ fun AccessGateScreen() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("SAFI Auto Dialer", style = MaterialTheme.typography.headlineMedium)
+        Text("Safi Business", style = MaterialTheme.typography.headlineMedium)
         Spacer(modifier = Modifier.height(8.dp))
         Text(statusMessage, style = MaterialTheme.typography.bodyMedium)
         Spacer(modifier = Modifier.height(20.dp))
@@ -112,7 +112,7 @@ fun AccessGateScreen() {
                 onClick = {
                     accessManager.clearUser()
                     accessState = "input"
-                    statusMessage = "Doosra username enter karein."
+                    statusMessage = "Enter a different username."
                 }
             ) {
                 Text("Change Username")
@@ -138,7 +138,7 @@ fun AccessGateScreen() {
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     if (username.isBlank() || name.isBlank()) {
-                        Toast.makeText(context, "Name aur Username dono likhein", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Please enter both name and username", Toast.LENGTH_SHORT).show()
                     } else {
                         verify(username, name)
                     }
@@ -188,7 +188,7 @@ fun AutoDialerHomeScreen() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("SAFI Auto Dialer", style = MaterialTheme.typography.headlineSmall)
+        Text("Safi Business", style = MaterialTheme.typography.headlineSmall)
         Text("Status: ${status.state} | ${status.lastLog}", style = MaterialTheme.typography.bodySmall)
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -324,12 +324,12 @@ fun AutoDialerHomeScreen() {
 
         val startOverlayAndQueue = { startIdx: Int ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
-                Toast.makeText(context, "Pehle 2. Overlay permission ON karein", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Please enable 2. Overlay permission first", Toast.LENGTH_LONG).show()
             } else {
                 val cfg = buildConfig()
                 val list = queueManager.parseNumbers(rawNumbers, cfg)
                 if (list.isEmpty()) {
-                    Toast.makeText(context, "Kam az kam 1 valid number daalein", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Please enter at least 1 valid number", Toast.LENGTH_SHORT).show()
                 } else {
                     try {
                         val overlayIntent = Intent(context, FloatingOverlayService::class.java)
@@ -339,12 +339,12 @@ fun AutoDialerHomeScreen() {
                             context.startService(overlayIntent)
                         }
                     } catch (_: Exception) {
-                        Toast.makeText(context, "Overlay start nahi hua", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Failed to start overlay", Toast.LENGTH_SHORT).show()
                     }
                     AutoDialAccessibilityService.instance?.startQueue(list, startIdx, cfg)
                         ?: Toast.makeText(
                             context,
-                            "Pehle 1. Accessibility mein SAFI Auto Dialer ON karein",
+                            "Please enable Safi Business in 1. Accessibility first",
                             Toast.LENGTH_LONG
                         ).show()
                 }
