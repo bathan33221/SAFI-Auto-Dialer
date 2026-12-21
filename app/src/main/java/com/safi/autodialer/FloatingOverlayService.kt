@@ -73,17 +73,17 @@ class FloatingOverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startForegroundNotification() {
-        val channelId = "safi_overlay_channel"
+        val channelId = "safi_business_overlay_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "SAFI Auto Dialer Overlay",
+                "Safi Business Overlay",
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("SAFI Auto Dialer Active")
+            .setContentTitle("Safi Business Active")
             .setContentText("Floating controls are running")
             .setSmallIcon(android.R.drawable.ic_menu_call)
             .build()
