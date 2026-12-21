@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SAFI Auto Dialer"
+rootProject.name = "Safi Business"
 include(":app")
