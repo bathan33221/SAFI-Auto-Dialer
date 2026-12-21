@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,8 +27,124 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    AutoDialerHomeScreen()
+                    AccessGateScreen()
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun AccessGateScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val accessManager = remember { AccessManager(context) }
+
+    var name by remember { mutableStateOf(accessManager.getSavedName()) }
+    var username by remember { mutableStateOf(accessManager.getSavedUsername()) }
+    var accessState by remember { mutableStateOf("checking") } // checking, input, pending, rejected, approved
+    var statusMessage by remember { mutableStateOf("Access verify ho raha hai...") }
+    var isLoading by remember { mutableStateOf(false) }
+
+    fun verify(u: String, n: String) {
+        if (u.isBlank()) {
+            accessState = "input"
+            statusMessage = "Apna username daalein."
+            return
+        }
+        isLoading = true
+        scope.launch {
+            val res = accessManager.requestOrCheckAccess(u, n)
+            isLoading = false
+            accessManager.saveUser(u, n)
+            accessState = when (res.status) {
+                "approved" -> "approved"
+                "pending" -> "pending"
+                "rejected" -> "rejected"
+                else -> "input"
+            }
+            statusMessage = res.message
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val savedU = accessManager.getSavedUsername()
+        if (savedU.isNotBlank()) {
+            verify(savedU, accessManager.getSavedName())
+        } else {
+            accessState = "input"
+            statusMessage = "App access karne ke liye apna Name aur Username enter karein."
+        }
+    }
+
+    if (accessState == "approved") {
+        AutoDialerHomeScreen()
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("SAFI Auto Dialer", style = MaterialTheme.typography.headlineMedium)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(statusMessage, style = MaterialTheme.typography.bodyMedium)
+        Spacer(modifier = Modifier.height(20.dp))
+
+        if (accessState == "checking" || isLoading) {
+            CircularProgressIndicator()
+            Spacer(modifier = Modifier.height(16.dp))
+        } else if (accessState == "pending" || accessState == "rejected") {
+            Text("Username: @$username", style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { verify(username, name) }
+            ) {
+                Text("Check Approval Status")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    accessManager.clearUser()
+                    accessState = "input"
+                    statusMessage = "Doosra username enter karein."
+                }
+            ) {
+                Text("Change Username")
+            }
+        } else {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Full Name") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it.trim().lowercase() },
+                label = { Text("Username") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (username.isBlank() || name.isBlank()) {
+                        Toast.makeText(context, "Name aur Username dono likhein", Toast.LENGTH_SHORT).show()
+                    } else {
+                        verify(username, name)
+                    }
+                }
+            ) {
+                Text("Request Access")
             }
         }
     }
