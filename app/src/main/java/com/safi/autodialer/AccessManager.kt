@@ -19,8 +19,8 @@ class AccessManager(private val context: Context) {
     private val prefs = context.getSharedPreferences("safi_access_prefs", Context.MODE_PRIVATE)
 
     companion object {
-        // Yahan apna Google Apps Script Web App URL paste karein
-        private const val SERVER_URL = "https://script.google.com/macros/s/AKfycbxBAiIVPNxqcA2i50zEUqB2I91C-p1qFEsJn6fLW9HAAOcp33_O8e5WF5nVZyOYp7yx/exec"
+        // Paste your Google Apps Script Web App URL here
+        private const val SERVER_URL = "https://script.google.com/macros/s/AKfycbxBAiIVPNxqcA2i50zEUqB2I91C-p1qFEsJn6fLW9HAAOcp33_O8e5WF5nVZyOYp7yx/execc"
 
         private const val KEY_USERNAME = "access_username"
         private const val KEY_NAME = "access_name"
@@ -77,7 +77,7 @@ class AccessManager(private val context: Context) {
                     message = json.optString("message", "Unknown response")
                 )
             } catch (e: Exception) {
-                AccessResult("error", "Server connect nahi hua: ${e.message ?: "check internet"}")
+                AccessResult("error", "Could not connect to server: ${e.message ?: "check internet"}")
             }
         }
     }
