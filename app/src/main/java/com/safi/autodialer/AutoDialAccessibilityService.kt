@@ -78,6 +78,8 @@ class AutoDialAccessibilityService : AccessibilityService() {
 
     private val proceedKeywords = listOf(
         "send code",
+        "poslat kód",
+        "poslat kod",
         "send otp",
         "send sms",
         "get code",
@@ -85,6 +87,10 @@ class AutoDialAccessibilityService : AccessibilityService() {
         "request code",
         "request otp",
         "continue",
+        "pokračovat",
+        "pokracovat",
+        "další",
+        "dalsi",
         "next",
         "proceed",
         "verify phone",
@@ -125,6 +131,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
         "faq",
         "use email",
         "email",
+        "e-mail",
         "google",
         "facebook",
         "apple",
@@ -145,7 +152,12 @@ class AutoDialAccessibilityService : AccessibilityService() {
         "may apply",
         "agree to",
         "confirm that",
-        "sign up"
+        "sign up",
+        "podmínky",
+        "zásady",
+        "zaregistrovat",
+        "souhlasíš",
+        "registraci"
     )
 
     private val phoneInputHints = listOf(
@@ -154,7 +166,9 @@ class AutoDialAccessibilityService : AccessibilityService() {
         "number",
         "tel",
         "cell",
-        "contact"
+        "contact",
+        "telefon",
+        "číslo"
     )
 
     companion object {
@@ -207,7 +221,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
             skippedCount = 0,
             lastLog = "Started at #${safeIndex + 1}"
         )
-        scheduleNext(600L)
+        scheduleNext(300L)
     }
 
     fun pauseManual() {
@@ -228,7 +242,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
             state = RunnerState.RUNNING,
             lastLog = "Resumed #${current.currentIndex + 1}"
         )
-        scheduleNext(700L)
+        scheduleNext(300L)
     }
 
     fun skipCurrent() {
@@ -255,7 +269,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
             lastLog = "Auto-skipped to #${nextIndex + 1}"
         )
         if (current.state == RunnerState.RUNNING) {
-            scheduleNext(900L)
+            scheduleNext(activeConfig.betweenNumbersDelayMs)
         }
     }
 
@@ -268,7 +282,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
 
     private fun scheduleNext(baseDelayMs: Long) {
         handler.removeCallbacks(cycleRunnable)
-        val safeBase = baseDelayMs.coerceAtLeast(400L)
+        val safeBase = baseDelayMs.coerceAtLeast(0L)
         val jitter = if (activeConfig.jitterMs > 0) Random.nextLong(0, activeConfig.jitterMs) else 0L
         handler.postDelayed(cycleRunnable, safeBase + jitter)
     }
@@ -290,7 +304,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
 
         if (root == null) {
             _status.value = current.copy(lastLog = "Waiting for screen...")
-            scheduleNext(1200L)
+            scheduleNext(1000L)
             return
         }
 
@@ -303,14 +317,14 @@ class AutoDialAccessibilityService : AccessibilityService() {
                     lastLog = "CAPTCHA! Auto-paused"
                 )
             }
-            scheduleNext(1600L)
+            scheduleNext(1400L)
             return
         } else if (current.state == RunnerState.PAUSED_CAPTCHA) {
             _status.value = current.copy(
                 state = RunnerState.RUNNING,
                 lastLog = "CAPTCHA cleared! Resuming..."
             )
-            scheduleNext(800L)
+            scheduleNext(500L)
             return
         }
 
@@ -336,7 +350,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
         val inputNode = findPhoneInputNode(root, activeConfig.phoneInputHint)
         if (inputNode == null) {
             _status.value = current.copy(lastLog = "Phone box not found")
-            scheduleNext(1400L)
+            scheduleNext(1200L)
             return
         }
 
@@ -350,7 +364,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
         inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
 
-        val stepWait = activeConfig.stepDelayMs.coerceAtLeast(600L) +
+        val stepWait = activeConfig.stepDelayMs.coerceAtLeast(0L) +
             (if (activeConfig.jitterMs > 0) Random.nextLong(0, activeConfig.jitterMs) else 0L)
 
         handler.postDelayed({
@@ -361,7 +375,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
                 null
             } ?: return@postDelayed
 
-            val candidate = findBestProceedCandidate(afterRoot, activeConfig.targetButtonText, inputRect.bottom)
+            val candidate = findBestProceedCandidate(afterRoot, activeConfig.targetButtonText, inputRect)
             if (candidate != null) {
                 val clicked = smartClick(candidate)
                 if (clicked) {
@@ -370,16 +384,16 @@ class AutoDialAccessibilityService : AccessibilityService() {
                     _status.value = _status.value.copy(
                         lastLog = "Clicked '${candidate.label}' for $number"
                     )
-                    scheduleNext(1400L)
+                    scheduleNext(1200L)
                 } else {
                     _status.value = _status.value.copy(
                         lastLog = "Found '${candidate.label}' but click failed"
                     )
-                    scheduleNext(1400L)
+                    scheduleNext(1200L)
                 }
             } else {
                 _status.value = _status.value.copy(lastLog = "Proceed button not found")
-                scheduleNext(1400L)
+                scheduleNext(1200L)
             }
         }, stepWait)
     }
@@ -395,13 +409,13 @@ class AutoDialAccessibilityService : AccessibilityService() {
                 lastLog = "OTP opened! Going Back..."
             )
             flowStep = FlowStep.RETURNING_BACK
-            scheduleNext(1100L)
+            scheduleNext(1000L)
         } else if (otpWaitChecks >= 8) {
             _status.value = _status.value.copy(lastLog = "OTP timeout, auto-skipping")
             skipCurrent()
         } else {
             _status.value = _status.value.copy(lastLog = "Waiting OTP ($otpWaitChecks/8)")
-            scheduleNext(1100L)
+            scheduleNext(1000L)
         }
     }
 
@@ -423,17 +437,18 @@ class AutoDialAccessibilityService : AccessibilityService() {
             scheduleNext(activeConfig.betweenNumbersDelayMs)
         } else {
             performGlobalAction(GLOBAL_ACTION_BACK)
-            scheduleNext(1300L)
+            scheduleNext(1100L)
         }
     }
 
     private fun findBestProceedCandidate(
         root: AccessibilityNodeInfo,
         preferredLabel: String,
-        inputBottomY: Int
+        inputRect: Rect
     ): ButtonCandidate? {
+        val screenWidth = resources.displayMetrics.widthPixels
         val candidates = mutableListOf<ButtonCandidate>()
-        collectButtonCandidates(root, preferredLabel.lowercase().trim(), inputBottomY, candidates, 0)
+        collectButtonCandidates(root, preferredLabel.lowercase().trim(), inputRect.bottom, screenWidth, candidates, 0)
         return candidates.maxByOrNull { it.score }
     }
 
@@ -441,6 +456,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo?,
         preferred: String,
         inputBottomY: Int,
+        screenWidth: Int,
         out: MutableList<ButtonCandidate>,
         depth: Int
     ) {
@@ -468,7 +484,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
                         else if (combined.contains(preferred)) score += 75
                     }
 
-                    // 2. Known OTP proceed keywords
+                    // 2. Known OTP proceed keywords (including Czech/multi-language)
                     if (score == 0) {
                         for ((idx, kw) in proceedKeywords.withIndex()) {
                             if (combined == kw) {
@@ -486,14 +502,23 @@ class AutoDialAccessibilityService : AccessibilityService() {
                         score += 35
                     }
 
-                    // 4. Only proceed if it matched a real proceed signal
+                    // 4. Safe wide primary button fallback below input box (for any language)
+                    val isBelowInput = inputBottomY > 0 && rect.top >= inputBottomY
+                    val isWideButton = screenWidth > 0 && rect.width() >= (screenWidth * 0.55f)
+                    val clickableAncestor = findClickableAncestor(node)
+                    val className = node.className?.toString()?.lowercase() ?: ""
+                    if (score == 0 && isBelowInput && isWideButton &&
+                        (clickableAncestor != null || className.contains("button"))
+                    ) {
+                        score += 40
+                    }
+
                     if (score > 0) {
                         if (inputBottomY > 0 && rect.top >= inputBottomY - 40) {
                             score += 25
                         }
-                        val className = node.className?.toString()?.lowercase() ?: ""
                         if (className.contains("button")) score += 20
-                        if (findClickableAncestor(node) != null) score += 15
+                        if (clickableAncestor != null) score += 15
 
                         out.add(ButtonCandidate(node, displayLabel, score, rect))
                     }
@@ -512,7 +537,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
                 null
             } ?: continue
-            collectButtonCandidates(child, preferred, inputBottomY, out, depth + 1)
+            collectButtonCandidates(child, preferred, inputBottomY, screenWidth, out, depth + 1)
         }
     }
 
