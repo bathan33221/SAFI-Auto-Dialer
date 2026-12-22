@@ -24,6 +24,9 @@ class NumberQueueManager(context: Context) {
     companion object {
         private const val KEY_NUMBERS = "saved_numbers"
         private const val KEY_LAST_INDEX = "last_index"
+        private const val KEY_STEP_DELAY = "saved_step_delay"
+        private const val KEY_BETWEEN_DELAY = "saved_between_delay"
+        private const val KEY_JITTER = "saved_jitter"
     }
 
     fun parseNumbers(rawText: String, config: DialConfig): List<String> {
@@ -68,6 +71,30 @@ class NumberQueueManager(context: Context) {
 
     fun loadLastIndex(): Int {
         return prefs.getInt(KEY_LAST_INDEX, 0)
+    }
+
+    fun saveStepDelay(value: String) {
+        prefs.edit().putString(KEY_STEP_DELAY, value).apply()
+    }
+
+    fun loadStepDelay(): String {
+        return prefs.getString(KEY_STEP_DELAY, "1200") ?: "1200"
+    }
+
+    fun saveBetweenDelay(value: String) {
+        prefs.edit().putString(KEY_BETWEEN_DELAY, value).apply()
+    }
+
+    fun loadBetweenDelay(): String {
+        return prefs.getString(KEY_BETWEEN_DELAY, "3500") ?: "3500"
+    }
+
+    fun saveJitter(value: String) {
+        prefs.edit().putString(KEY_JITTER, value).apply()
+    }
+
+    fun loadJitter(): String {
+        return prefs.getString(KEY_JITTER, "600") ?: "600"
     }
 
     fun clearSession() {
