@@ -50,6 +50,11 @@ private data class ButtonCandidate(
     val bounds: Rect
 )
 
+private data class InputCandidate(
+    val node: AccessibilityNodeInfo,
+    val score: Int
+)
+
 class AutoDialAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -74,19 +79,23 @@ class AutoDialAccessibilityService : AccessibilityService() {
     private val proceedKeywords = listOf(
         "send code",
         "send otp",
+        "send sms",
         "get code",
+        "get otp",
         "request code",
+        "request otp",
         "continue",
         "next",
         "proceed",
+        "verify phone",
+        "verify number",
         "verify",
         "submit",
         "send",
         "confirm",
         "done",
         "log in",
-        "login",
-        "sign up"
+        "login"
     )
 
     private val proceedViewIdHints = listOf(
@@ -129,7 +138,23 @@ class AutoDialAccessibilityService : AccessibilityService() {
         "delete",
         "backspace",
         "don't have",
-        "already have"
+        "already have",
+        "save login",
+        "automatically",
+        "sms fees",
+        "may apply",
+        "agree to",
+        "confirm that",
+        "sign up"
+    )
+
+    private val phoneInputHints = listOf(
+        "phone",
+        "mobile",
+        "number",
+        "tel",
+        "cell",
+        "contact"
     )
 
     companion object {
@@ -308,7 +333,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
             return
         }
 
-        val inputNode = findPhoneInputNode(root, activeConfig.phoneInputHint, 0)
+        val inputNode = findPhoneInputNode(root, activeConfig.phoneInputHint)
         if (inputNode == null) {
             _status.value = current.copy(lastLog = "Phone box not found")
             scheduleNext(1400L)
@@ -381,7 +406,7 @@ class AutoDialAccessibilityService : AccessibilityService() {
     }
 
     private fun handleReturnBack(root: AccessibilityNodeInfo) {
-        val backOnPhone = findPhoneInputNode(root, activeConfig.phoneInputHint, 0) != null &&
+        val backOnPhone = findPhoneInputNode(root, activeConfig.phoneInputHint) != null &&
             !CaptchaDetector.hasOtpScreen(root)
         if (backOnPhone) {
             flowStep = FlowStep.ENTERING_NUMBER
@@ -463,11 +488,9 @@ class AutoDialAccessibilityService : AccessibilityService() {
 
                     // 4. Only proceed if it matched a real proceed signal
                     if (score > 0) {
-                        // Prefer buttons below the phone input box
                         if (inputBottomY > 0 && rect.top >= inputBottomY - 40) {
                             score += 25
                         }
-                        // Prefer actual Button class or clickable node / clickable parent
                         val className = node.className?.toString()?.lowercase() ?: ""
                         if (className.contains("button")) score += 20
                         if (findClickableAncestor(node) != null) score += 15
@@ -513,7 +536,6 @@ class AutoDialAccessibilityService : AccessibilityService() {
         if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return true
         }
-        // Fallback: real tap gesture on exact center of the button
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val cx = candidate.bounds.exactCenterX()
             val cy = candidate.bounds.exactCenterY()
@@ -533,23 +555,44 @@ class AutoDialAccessibilityService : AccessibilityService() {
     }
 
     private fun findPhoneInputNode(
+        root: AccessibilityNodeInfo?,
+        hintFilter: String
+    ): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val candidates = mutableListOf<InputCandidate>()
+        collectInputCandidates(root, hintFilter.lowercase().trim(), candidates, 0)
+        return candidates.maxByOrNull { it.score }?.node
+    }
+
+    private fun collectInputCandidates(
         node: AccessibilityNodeInfo?,
         hintFilter: String,
+        out: MutableList<InputCandidate>,
         depth: Int
-    ): AccessibilityNodeInfo? {
-        if (node == null || depth > MAX_DEPTH) return null
-        if (node.isEditable && node.isVisibleToUser) {
-            if (hintFilter.isBlank()) return node
+    ) {
+        if (node == null || depth > MAX_DEPTH) return
+        if (node.isEditable && node.isVisibleToUser && node.isEnabled) {
             val text = node.text?.toString()?.lowercase() ?: ""
             val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 node.hintText?.toString()?.lowercase() ?: ""
             } else ""
             val desc = node.contentDescription?.toString()?.lowercase() ?: ""
-            val filter = hintFilter.lowercase()
-            if (text.contains(filter) || hint.contains(filter) || desc.contains(filter)) {
-                return node
+            val viewId = node.viewIdResourceName?.lowercase() ?: ""
+            val combined = "$text $hint $desc $viewId"
+
+            var score = 10
+            if (hintFilter.isNotBlank() && combined.contains(hintFilter)) {
+                score += 100
             }
+            if (phoneInputHints.any { combined.contains(it) }) {
+                score += 40
+            }
+            if (combined.contains("email") || combined.contains("password") || combined.contains("search")) {
+                score -= 30
+            }
+            out.add(InputCandidate(node, score))
         }
+
         val count = try {
             node.childCount
         } catch (_: Exception) {
@@ -561,10 +604,8 @@ class AutoDialAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
                 null
             } ?: continue
-            val found = findPhoneInputNode(child, hintFilter, depth + 1)
-            if (found != null) return found
+            collectInputCandidates(child, hintFilter, out, depth + 1)
         }
-        return null
     }
 
     private fun vibrateAlert() {
