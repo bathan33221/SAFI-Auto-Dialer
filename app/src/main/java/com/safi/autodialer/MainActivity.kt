@@ -162,9 +162,9 @@ fun AutoDialerHomeScreen() {
     var prependCode by remember { mutableStateOf(false) }
     var buttonText by remember { mutableStateOf("Send") }
     var inputHint by remember { mutableStateOf("") }
-    var stepDelay by remember { mutableStateOf("1200") }
-    var betweenDelay by remember { mutableStateOf("3500") }
-    var jitter by remember { mutableStateOf("600") }
+    var stepDelay by remember { mutableStateOf(queueManager.loadStepDelay()) }
+    var betweenDelay by remember { mutableStateOf(queueManager.loadBetweenDelay()) }
+    var jitter by remember { mutableStateOf(queueManager.loadJitter()) }
     var savedIndex by remember { mutableIntStateOf(queueManager.loadLastIndex()) }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -220,16 +220,22 @@ fun AutoDialerHomeScreen() {
                 buttonText = "Send code"
                 stepDelay = "1300"
                 betweenDelay = "4000"
+                queueManager.saveStepDelay(stepDelay)
+                queueManager.saveBetweenDelay(betweenDelay)
             }) { Text("TikTok") }
             OutlinedButton(onClick = {
                 buttonText = "Next"
                 stepDelay = "1000"
                 betweenDelay = "3500"
+                queueManager.saveStepDelay(stepDelay)
+                queueManager.saveBetweenDelay(betweenDelay)
             }) { Text("WhatsApp") }
             OutlinedButton(onClick = {
                 buttonText = "Continue"
                 stepDelay = "1100"
                 betweenDelay = "3200"
+                queueManager.saveStepDelay(stepDelay)
+                queueManager.saveBetweenDelay(betweenDelay)
             }) { Text("Telegram") }
         }
 
@@ -249,19 +255,31 @@ fun AutoDialerHomeScreen() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = stepDelay,
-                onValueChange = { stepDelay = it.filter { ch -> ch.isDigit() } },
+                onValueChange = {
+                    val clean = it.filter { ch -> ch.isDigit() }
+                    stepDelay = clean
+                    queueManager.saveStepDelay(clean)
+                },
                 label = { Text("Step ms") },
                 modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
                 value = betweenDelay,
-                onValueChange = { betweenDelay = it.filter { ch -> ch.isDigit() } },
+                onValueChange = {
+                    val clean = it.filter { ch -> ch.isDigit() }
+                    betweenDelay = clean
+                    queueManager.saveBetweenDelay(clean)
+                },
                 label = { Text("Next ms") },
                 modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
                 value = jitter,
-                onValueChange = { jitter = it.filter { ch -> ch.isDigit() } },
+                onValueChange = {
+                    val clean = it.filter { ch -> ch.isDigit() }
+                    jitter = clean
+                    queueManager.saveJitter(clean)
+                },
                 label = { Text("Jitter ms") },
                 modifier = Modifier.weight(1f)
             )
